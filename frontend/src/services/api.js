@@ -1,82 +1,133 @@
-import axios from "axios";
-import { toast } from "react-toastify";
+import axios from 'axios';
+import { toast } from 'react-toastify';
+
 function normalizeApiBaseUrl(rawUrl) {
   if (!rawUrl) {
-    return "/api";
+    return '/api';
   }
-
-  const trimmedUrl = rawUrl.replace(/\/+$/, "");
-  return trimmedUrl.endsWith("/api") ? trimmedUrl : `${trimmedUrl}/api`;
+  const trimmedUrl = rawUrl.replace(/\/+$/, '');
+  return trimmedUrl.endsWith('/api') ? trimmedUrl : `${trimmedUrl}/api`;
 }
 
-const API_URL = normalizeApiBaseUrl(process.env.REACT_APP_API_URL);
-// Función auxiliar para obtener CSRF token de las cookies
+export const API_URL = normalizeApiBaseUrl(process.env.REACT_APP_API_URL);
+
+export function getBackendOrigin() {
+  if (API_URL.startsWith('http://') || API_URL.startsWith('https://')) {
+    return API_URL.replace(/\/api$/, '');
+  }
+  return '';
+}
+
+export function getWsBaseUrl() {
+  if (process.env.REACT_APP_WS_URL) {
+    return process.env.REACT_APP_WS_URL.replace(/\/+$/, '');
+  }
+  const origin = getBackendOrigin();
+  if (origin) {
+    return `${origin.replace(/^http/, 'ws')}/ws`;
+  }
+  const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  return `${protocol}//${window.location.host}/ws`;
+}
+
+export function buildMediaUrl(path) {
+  if (!path) return '';
+  if (
+    path.startsWith('http://') ||
+    path.startsWith('https://') ||
+    path.startsWith('blob:') ||
+    path.startsWith('data:')
+  ) {
+    return path;
+  }
+  const base = getBackendOrigin();
+  return `${base}${path.startsWith('/') ? '' : '/'}${path}`;
+}
+
+export function normalizeList(data) {
+  if (Array.isArray(data)) return data;
+  if (Array.isArray(data?.results)) return data.results;
+  return [];
+}
+
 function getCSRFToken() {
-  const name = "csrftoken";
-  const cookies = document.cookie.split(";");
-  for (let i = 0; i < cookies.length; i++) {
+  const name = 'csrftoken';
+  const cookies = document.cookie.split(';');
+  for (let i = 0; i < cookies.length; i += 1) {
     const cookie = cookies[i].trim();
-    if (cookie.startsWith(name + "=")) {
+    if (cookie.startsWith(`${name}=`)) {
       return decodeURIComponent(cookie.substring(name.length + 1));
     }
   }
   return null;
 }
+
 const api = axios.create({
   baseURL: API_URL,
   headers: {
-    "Content-Type": "application/json",
+    'Content-Type': 'application/json',
   },
   withCredentials: true,
 });
-// Interceptor para agregar token JWT y CSRF a las peticiones
+
 api.interceptors.request.use(
   (config) => {
-    const token = localStorage.getItem("accessToken");
+    const token = localStorage.getItem('accessToken');
     if (token) {
       config.headers.Authorization = `Bearer ${token}`;
     }
     const csrfToken = getCSRFToken();
     if (
       csrfToken &&
-      ["post", "put", "patch", "delete"].includes(config.method?.toLowerCase())
+      ['post', 'put', 'patch', 'delete'].includes(config.method?.toLowerCase())
     ) {
-      config.headers["X-CSRFToken"] = csrfToken;
+      config.headers['X-CSRFToken'] = csrfToken;
     }
     return config;
   },
-  (error) => {
-    return Promise.reject(error);
-  },
+  (error) => Promise.reject(error)
 );
-// Interceptor para manejar refresh token
+
 api.interceptors.response.use(
   (response) => response,
   async (error) => {
     const originalRequest = error.config;
-    if (error.response?.status === 401 && !originalRequest._retry) {
+    const isAuthEndpoint =
+      originalRequest?.url?.includes('/auth/login/') ||
+      originalRequest?.url?.includes('/auth/token/refresh/') ||
+      originalRequest?.url?.includes('/auth/register/');
+
+    if (error.response?.status === 401 && originalRequest && !originalRequest._retry && !isAuthEndpoint) {
       originalRequest._retry = true;
-      try {
-        const refreshToken = localStorage.getItem("refreshToken");
-        if (refreshToken) {
+      const refreshToken = localStorage.getItem('refreshToken');
+
+      if (refreshToken) {
+        try {
           const response = await axios.post(`${API_URL}/auth/token/refresh/`, {
             refresh: refreshToken,
           });
 
-          const { access } = response.data;
-          localStorage.setItem("accessToken", access);
+          const { access, refresh } = response.data;
+          if (access) {
+            localStorage.setItem('accessToken', access);
+          }
+          if (refresh) {
+            localStorage.setItem('refreshToken', refresh);
+          }
 
+          window.dispatchEvent(new CustomEvent('taroca:token-refreshed', { detail: { access } }));
           originalRequest.headers.Authorization = `Bearer ${access}`;
           return api(originalRequest);
+        } catch (refreshError) {
+          localStorage.removeItem('accessToken');
+          localStorage.removeItem('refreshToken');
+          window.dispatchEvent(new CustomEvent('taroca:session-expired'));
+          toast.error('Sesión expirada. Inicia sesión nuevamente.');
         }
-      } catch (refreshError) {
-        localStorage.removeItem("accessToken");
-        localStorage.removeItem("refreshToken");
-        window.location.href = "/login";
-        toast.error("Sesión expirada. Por favor, inicia sesión nuevamente.");
       }
     }
     return Promise.reject(error);
-  },
+  }
 );
+
 export default api;

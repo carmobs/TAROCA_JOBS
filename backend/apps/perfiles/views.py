@@ -13,26 +13,24 @@ from .models import PerfilTrabajador, Portafolio
 from .serializers import (
     PerfilTrabajadorSerializer,
     PerfilTrabajadorListSerializer,
-    PortafolioSerializer
+    PortafolioSerializer,
 )
 
 
 class PerfilTrabajadorViewSet(viewsets.ModelViewSet):
     """ViewSet para gestión de perfiles de trabajadores"""
-    
+
     queryset = PerfilTrabajador.objects.select_related('usuario').prefetch_related('portafolios')
     serializer_class = PerfilTrabajadorSerializer
     permission_classes = [IsAuthenticatedOrReadOnly]
     parser_classes = [MultiPartParser, FormParser, JSONParser]
-    
+
     def get_serializer_class(self):
-        """Seleccionar serializer según la acción"""
         if self.action == 'list':
             return PerfilTrabajadorListSerializer
         return PerfilTrabajadorSerializer
 
     def create(self, request, *args, **kwargs):
-        """Crear un perfil de trabajador para el usuario autenticado."""
         if PerfilTrabajador.objects.filter(usuario=request.user).exists():
             return Response(
                 {'error': 'Ya existe un perfil de trabajador para este usuario'},
@@ -48,29 +46,26 @@ class PerfilTrabajadorViewSet(viewsets.ModelViewSet):
 
     def perform_update(self, serializer):
         perfil = self.get_object()
-        if perfil.usuario != self.request.user:
+        if perfil.usuario != self.request.user and not self.request.user.is_staff:
             raise PermissionDenied('No tienes permiso para modificar este perfil')
         serializer.save()
 
     def perform_destroy(self, instance):
-        if instance.usuario != self.request.user:
+        if instance.usuario != self.request.user and not self.request.user.is_staff:
             raise PermissionDenied('No tienes permiso para eliminar este perfil')
         instance.delete()
 
-    @action(detail=False, methods=['post'])
+    @action(detail=False, methods=['post'], permission_classes=[IsAuthenticated])
     def crear(self, request):
-        """Alias explícito para crear un perfil desde el frontend."""
         return self.create(request)
-    
+
     def get_queryset(self):
-        """Filtrar perfiles según parámetros"""
         queryset = super().get_queryset()
-        
-        # Filtros
+
         categoria = self.request.query_params.get('categoria')
         disponible = self.request.query_params.get('disponible')
         ubicacion = self.request.query_params.get('ubicacion')
-        
+
         if categoria:
             if connection.vendor == 'sqlite':
                 matching_ids = [
@@ -82,19 +77,17 @@ class PerfilTrabajadorViewSet(viewsets.ModelViewSet):
                 queryset = queryset.filter(
                     Q(categoria=categoria) | Q(categorias__contains=[categoria])
                 )
-        if disponible:
-            queryset = queryset.filter(disponible=disponible.lower() == 'true')
+        if disponible is not None:
+            queryset = queryset.filter(disponible=str(disponible).lower() == 'true')
         if ubicacion:
             queryset = queryset.filter(ubicacion__icontains=ubicacion)
-        
-        # Ordenar por calificación por defecto
+
         return queryset.order_by('-calificacion_promedio')
-    
-    @action(detail=False, methods=['get'])
+
+    @action(detail=False, methods=['get'], permission_classes=[IsAuthenticated])
     def mi_perfil(self, request):
-        """Obtener perfil del usuario actual"""
         try:
-            perfil = PerfilTrabajador.objects.get(usuario=request.user)
+            perfil = PerfilTrabajador.objects.prefetch_related('portafolios').get(usuario=request.user)
             serializer = self.get_serializer(perfil)
             return Response(serializer.data)
         except PerfilTrabajador.DoesNotExist:
@@ -102,19 +95,16 @@ class PerfilTrabajadorViewSet(viewsets.ModelViewSet):
                 {'error': 'No tienes un perfil de trabajador'},
                 status=status.HTTP_404_NOT_FOUND
             )
-    
-    @action(detail=True, methods=['post'])
+
+    @action(detail=True, methods=['post'], permission_classes=[IsAuthenticated])
     def agregar_portafolio(self, request, pk=None):
-        """Agregar elemento al portafolio"""
         perfil = self.get_object()
-        
-        # Verificar que el usuario sea el dueño del perfil
         if perfil.usuario != request.user:
             return Response(
                 {'error': 'No tienes permiso para modificar este perfil'},
                 status=status.HTTP_403_FORBIDDEN
             )
-        
+
         serializer = PortafolioSerializer(data=request.data)
         if serializer.is_valid():
             serializer.save(perfil=perfil)
@@ -123,29 +113,40 @@ class PerfilTrabajadorViewSet(viewsets.ModelViewSet):
 
 
 class PortafolioViewSet(viewsets.ModelViewSet):
-    """ViewSet para gestión de portafolios"""
-    
-    queryset = Portafolio.objects.all()
+    """ViewSet para gestión de portafolios con validación estricta de propiedad"""
+
+    queryset = Portafolio.objects.select_related('perfil__usuario')
     serializer_class = PortafolioSerializer
-    permission_classes = [IsAuthenticated]
+    permission_classes = [IsAuthenticatedOrReadOnly]
     parser_classes = [MultiPartParser, FormParser, JSONParser]
-    
+
     def get_queryset(self):
-        """Filtrar portafolios por perfil"""
         queryset = super().get_queryset()
         perfil_id = self.request.query_params.get('perfil')
-        
+
         if perfil_id:
-            queryset = queryset.filter(perfil_id=perfil_id)
-        else:
+            return queryset.filter(perfil_id=perfil_id)
+
+        if self.request.user.is_authenticated:
             perfil = PerfilTrabajador.objects.filter(usuario=self.request.user).first()
             if perfil:
-                queryset = queryset.filter(perfil=perfil)
-        
-        return queryset
+                return queryset.filter(perfil=perfil)
+
+        return queryset.none()
 
     def perform_create(self, serializer):
         perfil = PerfilTrabajador.objects.filter(usuario=self.request.user).first()
         if not perfil:
             raise PermissionDenied('Necesitas un perfil de trabajador para subir portafolio')
         serializer.save(perfil=perfil)
+
+    def perform_update(self, serializer):
+        instance = self.get_object()
+        if instance.perfil.usuario != self.request.user and not self.request.user.is_staff:
+            raise PermissionDenied('No tienes permiso para modificar este elemento de portafolio')
+        serializer.save()
+
+    def perform_destroy(self, instance):
+        if instance.perfil.usuario != self.request.user and not self.request.user.is_staff:
+            raise PermissionDenied('No tienes permiso para eliminar este elemento de portafolio')
+        instance.delete()

@@ -8,68 +8,36 @@ def _join_directives(directives):
 
 
 def build_content_security_policy():
-    script_sources = [
-        "'self'",
-        'https://accounts.google.com',
-        'https://www.gstatic.com',
-    ]
-
+    script_sources = ["'self'"]
     style_sources = [
         "'self'",
         "'unsafe-inline'",
         'https://fonts.googleapis.com',
     ]
-
     font_sources = [
         "'self'",
         'data:',
         'https://fonts.gstatic.com',
     ]
-
     img_sources = [
         "'self'",
         'data:',
         'blob:',
-        'https://lh3.googleusercontent.com',
-        'https://www.google.com',
     ]
-
     connect_sources = [
         "'self'",
-        'https://accounts.google.com',
-        'https://www.googleapis.com',
-        'https://oauth2.googleapis.com',
         'ws:',
         'wss:',
     ]
-
-    frame_sources = [
-        "'self'",
-        'https://accounts.google.com',
-    ]
-
-    media_sources = [
-        "'self'",
-        'data:',
-        'blob:',
-    ]
-
-    worker_sources = [
-        "'self'",
-        'blob:',
-    ]
+    frame_sources = ["'self'"]
+    media_sources = ["'self'", 'data:', 'blob:']
+    worker_sources = ["'self'", 'blob:']
 
     if settings.DEBUG:
         script_sources.append("'unsafe-eval'")
         connect_sources.extend([
             'http://localhost:3000',
             'http://127.0.0.1:3000',
-            'http://localhost:3001',
-            'http://127.0.0.1:3001',
-            'http://localhost:3002',
-            'http://127.0.0.1:3002',
-            'http://localhost:3003',
-            'http://127.0.0.1:3003',
             'http://localhost:8000',
             'http://127.0.0.1:8000',
         ])
@@ -137,5 +105,8 @@ class SecurityHeadersMiddleware:
 
         if 'X-XSS-Protection' not in response:
             response['X-XSS-Protection'] = '0'
+
+        if settings.DEMO_MODE and 'X-Robots-Tag' not in response:
+            response['X-Robots-Tag'] = 'noindex, nofollow'
 
         return response

@@ -116,7 +116,10 @@ export default function MyProfilePage() {
       tarifa_hora: workerProfile.tarifa_hora || '',
       tarifa_minima: workerProfile.tarifa_minima || '',
       disponible: workerProfile.disponible ?? true,
-      horario_disponibilidad: workerProfile.horario_disponibilidad || '',
+      horario_disponibilidad:
+        typeof workerProfile.horario_disponibilidad === 'string'
+          ? workerProfile.horario_disponibilidad
+          : workerProfile.horario_disponibilidad?.resumen || '',
     });
 
     setPortfolioItems(workerProfile.portafolios || []);
@@ -332,10 +335,12 @@ export default function MyProfilePage() {
       herramientas: formData.herramientas.split(',').map((item) => item.trim()).filter(Boolean),
       ubicacion: formData.ubicacion,
       zona_servicio: formData.zona_servicio,
-      tarifa_hora: formData.tarifa_hora,
-      tarifa_minima: formData.tarifa_minima,
+      tarifa_hora: formData.tarifa_hora === '' ? null : formData.tarifa_hora,
+      tarifa_minima: formData.tarifa_minima === '' ? null : formData.tarifa_minima,
       disponible: formData.disponible,
-      horario_disponibilidad: formData.horario_disponibilidad,
+      horario_disponibilidad: formData.horario_disponibilidad
+        ? { resumen: formData.horario_disponibilidad }
+        : {},
     };
 
     const savedProfile = await updateProfileMutation.mutateAsync(payload);

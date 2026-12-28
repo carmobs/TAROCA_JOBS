@@ -108,11 +108,15 @@ class PerfilTrabajador(models.Model):
         from apps.resenas.models import Resena
         resenas = Resena.objects.filter(trabajador=self)
         if resenas.exists():
-            self.calificacion_promedio = resenas.aggregate(
-                models.Avg('calificacion')
-            )['calificacion__avg'] or 0.00
+            self.calificacion_promedio = round(
+                float(resenas.aggregate(models.Avg('calificacion'))['calificacion__avg'] or 0.00),
+                2
+            )
             self.total_resenas = resenas.count()
-            self.save(update_fields=['calificacion_promedio', 'total_resenas'])
+        else:
+            self.calificacion_promedio = 0.00
+            self.total_resenas = 0
+        self.save(update_fields=['calificacion_promedio', 'total_resenas'])
 
 
 class Portafolio(models.Model):

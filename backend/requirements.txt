@@ -1,32 +1,26 @@
-# Django Core (compatible con Python 3.9)
+# Django Core
 Django==4.2.17
 djangorestframework==3.14.0
 django-cors-headers==4.3.1
 
-# Database
+# Database (PostgreSQL / Neon)
 psycopg2-binary==2.9.9
 
-# Production server & static files
-gunicorn==22.0.0
+# Static files
 whitenoise[brotli]==6.8.2
 
 # Authentication & Security
 djangorestframework-simplejwt==5.3.1
 cryptography==42.0.1
-django-allauth==0.61.1
-dj-rest-auth==5.0.2
-google-auth==2.28.1
-google-auth-oauthlib==1.2.0
-google-auth-httplib2==0.2.0
 
-# WebSockets & Real-time
+# WebSockets & ASGI Server
 channels==4.0.0
 daphne==4.0.0
 
-# Cache & Session
+# API Documentation
 drf-spectacular==0.27.0
 
-# File Upload & Storage
+# Image Processing
 Pillow==11.3.0
 
 # Utilities
@@ -38,4 +32,3 @@ pytest==7.4.4
 pytest-django==4.7.0
 factory-boy==3.3.0
 faker==22.0.0
-

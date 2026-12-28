@@ -5,7 +5,6 @@ import api from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
 import { toast } from 'react-toastify';
 import { FiUpload, FiArrowLeft } from 'react-icons/fi';
-import CustomSelect from '../../components/common/CustomSelect';
 
 export default function WorkerRegisterPage() {
   const navigate = useNavigate();
@@ -167,7 +166,7 @@ export default function WorkerRegisterPage() {
     },
     onError: (error) => {
       console.error('Error:', error);
-      toast.error(`❌ Error al crear perfil: ${error.response?.data?.detail || error.message}`);
+      toast.error(`Error al crear perfil: ${error.response?.data?.detail || error.message}`);
       setIsSubmitting(false);
     },
   });
@@ -255,8 +254,8 @@ export default function WorkerRegisterPage() {
 
       toast.success(
         portafolio.length > 0
-          ? `✅ Perfil creado y ${portafolio.length} elemento(s) de portafolio guardados`
-          : '✅ Perfil de trabajador creado exitosamente'
+          ? `Perfil creado y ${portafolio.length} elemento(s) de portafolio guardados`
+          : 'Perfil de trabajador creado exitosamente'
       );
 
       if (profile?.id) {
@@ -264,7 +263,7 @@ export default function WorkerRegisterPage() {
       }
     } catch (error) {
       console.error('Error:', error);
-      toast.error(`❌ Error al completar el registro: ${error.response?.data?.detail || error.message}`);
+      toast.error(`Error al completar el registro: ${error.response?.data?.detail || error.message}`);
       setIsSubmitting(false);
     }
   };
@@ -510,7 +509,7 @@ export default function WorkerRegisterPage() {
 
             <div className="bg-red-50 border border-red-200 rounded-lg p-4 mb-6">
               <p className="text-red-700 text-sm">
-                💡 Establece tus tarifas competitivamente. Puedes ajustarlas más adelante.
+                Establece tus tarifas competitivamente. Puedes ajustarlas más adelante.
               </p>
             </div>
 
@@ -686,9 +685,9 @@ export default function WorkerRegisterPage() {
                           <button
                             type="button"
                             onClick={() => setPortafolio(prev => prev.filter(p => p.id !== item.id))}
-                            className="absolute top-2 right-2 bg-red-500 text-white p-1 rounded opacity-0 group-hover:opacity-100 transition"
+                            className="absolute top-2 right-2 bg-red-600 text-white px-2 py-0.5 text-xs font-semibold rounded opacity-0 group-hover:opacity-100 transition"
                           >
-                            ✕
+                            Quitar
                           </button>
                         </div>
                         <input
@@ -744,7 +743,7 @@ export default function WorkerRegisterPage() {
               disabled={!isStepValid() || isSubmitting}
               className="ml-auto px-6 py-2 bg-green-500 text-white rounded-lg hover:bg-green-600 disabled:opacity-50 transition font-medium"
             >
-              {isSubmitting ? '⏳ Guardando...' : '✅ Completar Registro'}
+              {isSubmitting ? 'Guardando...' : 'Completar Registro'}
             </button>
           )}
         </div>

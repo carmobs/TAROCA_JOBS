@@ -1,133 +1,124 @@
-# Plataforma de Conexión Trabajadores - Colima, México
+# Taroca Jobs
 
-## Descripción
-Plataforma digital para conectar trabajadores y clientes en Colima, México.
+Plataforma web full-stack para conectar trabajadores independientes y clientes en el estado de Colima, México. Permite explorar perfiles por categoría y municipio, publicar solicitudes de servicio, comparar cotizaciones, coordinar por mensajería en tiempo real (WebSockets + REST) y gestionar reseñas verificadas.
 
-## Estado actual
-El proyecto está simplificado para correr en local con esta base:
-
-- Python 3.9.6
-- Django 4.2 + Django REST Framework 3.14
-- PostgreSQL
-- React 18
-- WebSocket nativo con Channels
-
-## Arquitectura actual
+## Arquitectura y Stack Tecnológico
 
 ### Backend
-- Autenticación JWT con `djangorestframework-simplejwt`.
-- Usuarios, perfiles, trabajos, cotizaciones, chat, reseñas y notificaciones.
-- PostgreSQL como base principal.
-- WebSocket con Channels para chat en tiempo real.
+- **Framework:** Django 4.2 + Django REST Framework 3.14
+- **Tiempo real:** Django Channels 4 + Daphne (ASGI) con autenticación JWT sobre WebSockets
+- **Autenticación:** JWT con `djangorestframework-simplejwt` (rotación y blacklist de refresh tokens)
+- **Base de datos:** PostgreSQL (soporte nativo para `DATABASE_URL` en Neon con `sslmode=require` y fallback local vía `DB_*`)
+- **Seguridad:**
+  - Control de acceso basado en roles y validación de propiedad por recurso (RBAC / prevención de IDOR)
+  - Cifrado simétrico en reposo con Fernet (AES-128 + HMAC-SHA256) para teléfonos, mensajes, notificaciones y descripciones
+  - Firmas digitales HMAC-SHA256 e integridad SHA-256 en cotizaciones y reseñas
+  - Encabezados de seguridad personalizados (`Content-Security-Policy`, `Permissions-Policy`, HSTS, `X-Frame-Options`)
+  - Protección de cuentas demo en entorno Sandbox (`DEMO_MODE=True`) contra borrado, cambio de rol o cambio de contraseña
+- **Documentación OpenAPI:** `drf-spectacular` (`/api/docs/` y `/api/schema/`)
 
 ### Frontend
-- React 18.
-- React Router 6.
-- Tailwind CSS 3.4.
-- React Query 5.
-- `axios` para llamadas HTTP.
+- **Librerías:** React 18, React Router 6, Tailwind CSS 3, TanStack React Query 5, Axios
+- **Mensajería:** WebSocket nativo autenticado con JWT + persistencia y fallback REST
+- **Modo Demo:** Banner persistente, acceso rápido en 1 clic (`Cliente Demo` / `Trabajador Demo`), aviso de cold-start de servidor gratuito y protección anti-indexación (`noindex, nofollow`)
 
-## Requisitos
+---
 
-- Python 3.9.6.
-- Node.js 18.
-- PostgreSQL 15 o una versión compatible.
+## Instalación Local
 
-## Inicio rápido
+### Requisitos
+- Python 3.11 (compatible con Python 3.9+)
+- Node.js 18+
+- PostgreSQL 15+ (o Neon; para pruebas aisladas también admite `USE_SQLITE=True`)
+
+### 1. Backend
+```bash
+cd backend
+python -m venv venv
+# Windows PowerShell:
+.\venv\Scripts\Activate.ps1
+# Linux / macOS:
+# source venv/bin/activate
+
+pip install -r requirements.txt
+cp .env.example .env
+# Configurar SECRET_KEY, JWT_SECRET_KEY, ENCRYPTION_KEY y DATABASE_URL (o DB_*) en backend/.env
+
+python manage.py migrate
+python manage.py seed_demo
+daphne -b 127.0.0.1 -p 8000 config.asgi:application
+```
+
+### 2. Frontend
+```bash
+cd frontend
+npm install
+cp .env.example .env
+npm start
+```
+
+La aplicación quedará disponible en `http://localhost:3000` y el backend en `http://localhost:8000`.
+
+---
+
+## Modo Demo de Portafolio
+
+Al ejecutar `python manage.py seed_demo` se poblan de forma idempotente:
+- 2 cuentas demo con acceso en 1 clic desde `/login` y desde el banner superior (`cliente.demo@tarocajobs.mx` y `trabajador.demo@tarocajobs.mx`)
+- 7 perfiles profesionales distribuidos en Colima, Villa de Álvarez, Manzanillo y Comala con imágenes estáticas integradas en el repositorio
+- Solicitudes en estados `abierto`, `asignado` y `completado`, cotizaciones, reseñas verificadas, notificaciones y conversaciones de chat precargadas
+
+Cuando `DEMO_MODE=True`, las cuentas demo están protegidas en el backend contra eliminación, cambio de contraseña y cambio de rol.
+
+---
+
+## Despliegue en Capas Gratuitas (Neon + Render + Vercel)
+
+### 1. Base de datos en Neon (PostgreSQL)
+1. Crea un proyecto gratuito en Neon y copia la cadena de conexión (`postgresql://...?sslmode=require`).
+
+### 2. Backend en Render (Web Service gratuito)
+Puedes importar directamente el archivo `render.yaml` de la raíz del repositorio o configurar manualmente un Web Service con:
+- **Root Directory:** `backend`
+- **Build Command:** `bash build.sh`
+- **Start Command:** `daphne -b 0.0.0.0 -p $PORT config.asgi:application`
+- **Health Check Path:** `/api/health/`
+
+Variables de entorno requeridas en Render:
+- `PYTHON_VERSION=3.11.11`
+- `DEBUG=False`
+- `DEMO_MODE=True`
+- `DEMO_PROTECTED_EMAILS=cliente.demo@tarocajobs.mx,trabajador.demo@tarocajobs.mx`
+- `SECRET_KEY` (clave aleatoria segura)
+- `JWT_SECRET_KEY` (clave aleatoria segura)
+- `ENCRYPTION_KEY` (clave aleatoria de al menos 32 caracteres)
+- `DATABASE_URL` (cadena de conexión de Neon)
+- `ALLOWED_HOSTS=tu-backend.onrender.com`
+- `CORS_ALLOWED_ORIGINS=https://tu-frontend.vercel.app`
+- `CSRF_TRUSTED_ORIGINS=https://tu-frontend.vercel.app,https://tu-backend.onrender.com`
+
+### 3. Frontend en Vercel
+1. Importa el repositorio en Vercel seleccionando **Root Directory:** `frontend`.
+2. Vercel detectará `Create React App` y aplicará `frontend/vercel.json` (rewrites SPA y encabezado `X-Robots-Tag: noindex, nofollow`).
+3. Configura las variables de entorno en Vercel:
+   - `REACT_APP_API_URL=https://tu-backend.onrender.com/api`
+   - `REACT_APP_DEMO_MODE=true`
+   - Opcional: `REACT_APP_WS_URL=wss://tu-backend.onrender.com/ws` (si se omite, se deriva automáticamente de `REACT_APP_API_URL`)
+
+---
+
+## Pruebas Automatizadas
 
 ### Backend
 ```bash
 cd backend
-python -m venv venv
-.\\venv\\Scripts\\activate
-pip install -r requirements.txt
-python manage.py migrate
-python manage.py runserver 8000
+# Con SQLite en memoria para verificación rápida sin Postgres local:
+# PowerShell:
+$env:USE_SQLITE="True"; python manage.py test apps.autenticacion.tests --verbosity=2
 ```
 
 ### Frontend
 ```bash
 cd frontend
-npm install
-npm start
-```
-
-## Variables de entorno del backend
-
-Usa `backend/.env.example` como base y crea `backend/.env` con valores reales para PostgreSQL y encriptación:
-
-### Variables Requeridas:
-- `DB_NAME`
-- `DB_USER`
-- `DB_PASSWORD`
-- `DB_HOST`
-- `DB_PORT`
-- `SECRET_KEY`
-- `JWT_SECRET_KEY`
-- `CORS_ALLOWED_ORIGINS`
-
-### Variables de Seguridad (REQUERIDAS):
-- `ENCRYPTION_KEY` - Clave para cifrado simétrico de datos sensibles (mínimo 32 caracteres)
-
-**Generar ENCRYPTION_KEY:**
-```bash
-# Opción 1 - OpenSSL
-openssl rand -hex 32
-
-# Opción 2 - Python
-python -c "import secrets; print(secrets.token_hex(32))"
-```
-
-## Flujo funcional
-
-1. Iniciar PostgreSQL.
-2. Levantar backend.
-3. Levantar frontend.
-4. Probar login y registro.
-5. Probar búsqueda, perfil, solicitud y chat.
-
-## Seguridad: Cifrado Simétrico
-
-La plataforma implementa **cifrado simétrico AES-128 con Fernet** para proteger datos sensibles:
-
-**Campos cifrados:**
-- 💬 Mensajes de chat
-- 🔔 Notificaciones
-- 📝 Descripción de trabajos y cotizaciones
-- 📱 Teléfono de usuarios
-
-**Características:**
-- ✓ Cifrado automático al guardar
-- ✓ Descifrado automático al recuperar
-- ✓ Autenticación HMAC-SHA256 integrada
-- ✓ Prevención de ataques de timing
-- ✓ IV aleatorio por operación
-
-**Ver documentación completa:** [ENCRYPTION_GUIDE.md](./ENCRYPTION_GUIDE.md)
-
-## Seguridad: Firmas Digitales
-
-La plataforma implementa **firmas digitales HMAC-SHA256** para verificar autenticidad:
-
-**Modelos firmados:**
-- 📋 Cotizaciones (propuestas económicas)
-- ⭐ Reseñas (calificaciones de trabajadores)
-
-**Características:**
-- ✓ Autenticidad verificable (HMAC-SHA256)
-- ✓ Integridad de datos garantizada
-- ✓ Prevención de replay attacks (timestamp incluido)
-- ✓ Prevención de timing attacks (comparación segura)
-- ✓ Generación automática al guardar
-
-**Ver documentación completa:** [FIRMAS_DIGITALES_GUIDE.md](./FIRMAS_DIGITALES_GUIDE.md)
-
-## Testing
-
-```bash
-cd backend
-pytest
-
-cd ../frontend
-npm test
+npm run build
 ```

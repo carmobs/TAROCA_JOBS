@@ -1,11 +1,29 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import api from '../../services/api';
+import api, { normalizeList } from '../../services/api';
 import { useAuth } from '../../context/AuthContext';
 import { toast } from 'react-toastify';
-import { FiArrowLeft, FiAlertCircle } from 'react-icons/fi';
+import { FiArrowLeft, FiAlertCircle, FiInfo, FiUser } from 'react-icons/fi';
 import CustomSelect from '../../components/common/CustomSelect';
+
+const DEFAULT_MUNICIPIOS = [
+  'Colima', 'Manzanillo', 'Tecomán', 'Villa de Álvarez', 'Comala',
+  'Coquimatlán', 'Cuauhtémoc', 'Ixtlahuacán', 'Minatitlán', 'Armería',
+];
+
+const DEFAULT_CATEGORIES = [
+  { id: 'plomeria', nombre: 'Plomería' },
+  { id: 'electricidad', nombre: 'Electricidad' },
+  { id: 'carpinteria', nombre: 'Carpintería' },
+  { id: 'albañileria', nombre: 'Albañilería' },
+  { id: 'pintura', nombre: 'Pintura' },
+  { id: 'jardineria', nombre: 'Jardinería' },
+  { id: 'limpieza', nombre: 'Limpieza' },
+  { id: 'mecanica', nombre: 'Mecánica' },
+  { id: 'tecnologia', nombre: 'Tecnología' },
+  { id: 'otros', nombre: 'Otros' },
+];
 
 export default function CreateJobPage() {
   const { workerId } = useParams();
@@ -14,55 +32,34 @@ export default function CreateJobPage() {
   const { isAuthenticated } = useAuth();
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // Fetch datos del trabajador (para referencia)
   const { data: worker } = useQuery({
     queryKey: ['worker', workerId],
     queryFn: async () => {
       const response = await api.get(`/perfiles/trabajadores/${workerId}/`);
       return response.data;
     },
-    enabled: !!workerId,
+    enabled: Boolean(workerId),
   });
 
-  // Fetch categorías para el formulario
   const { data: categoriesData = [] } = useQuery({
     queryKey: ['categorias'],
     queryFn: async () => {
       const response = await api.get('/busqueda/categorias-todas/');
-      return response.data;
+      return normalizeList(response.data);
     },
   });
 
-  // Fetch municipios
   const { data: municipiosData = [] } = useQuery({
     queryKey: ['municipios'],
     queryFn: async () => {
       const response = await api.get('/busqueda/municipios/');
-      return response.data;
+      return normalizeList(response.data);
     },
   });
 
-  const defaultMunicipios = [
-    'Colima', 'Manzanillo', 'Tecomán', 'Villa de Álvarez', 'Comala',
-    'Coquimatlán', 'Cuauhtémoc', 'Ixtlahuacán', 'Minatitlán', 'Armería'
-  ];
+  const categoriasParaMostrar = categoriesData?.length ? categoriesData : DEFAULT_CATEGORIES;
+  const municipiosParaMostrar = municipiosData?.length ? municipiosData : DEFAULT_MUNICIPIOS;
 
-  const defaultCategories = [
-    { id: 'plomeria', nombre: 'Plomería' },
-    { id: 'electricidad', nombre: 'Electricidad' },
-    { id: 'carpinteria', nombre: 'Carpintería' },
-    { id: 'albañileria', nombre: 'Albañilería' },
-    { id: 'pintura', nombre: 'Pintura' },
-    { id: 'jardineria', nombre: 'Jardinería' },
-    { id: 'limpieza', nombre: 'Limpieza' },
-    { id: 'mecanica', nombre: 'Mecánica' },
-    { id: 'tecnologia', nombre: 'Tecnología' }
-  ];
-
-  const categoriasParaMostrar = categoriesData?.length ? categoriesData : defaultCategories;
-  const municipiosParaMostrar = municipiosData?.length ? municipiosData : defaultMunicipios;
-
-  // Estado del formulario
   const [formData, setFormData] = useState({
     titulo: '',
     descripcion: '',
@@ -76,57 +73,68 @@ export default function CreateJobPage() {
     detalles_adicionales: '',
   });
 
-  // Mutation para crear trabajo
+  // Preseleccionar categoría del trabajador si se accedió desde su perfil
+  useEffect(() => {
+    if (worker?.categoria && !formData.categoria) {
+      setFormData((prev) => ({
+        ...prev,
+        categoria: worker.categoria,
+        municipio: prev.municipio || (Array.isArray(worker.zona_servicio) && worker.zona_servicio[0]) || '',
+      }));
+    }
+  }, [worker, formData.categoria]);
+
   const createJobMutation = useMutation({
     mutationFn: async (data) => {
       const response = await api.post('/trabajos/trabajos/', data);
       return response.data;
     },
     onSuccess: (data) => {
-      toast.success('✅ Solicitud creada exitosamente');
-      // Pre-poblar la caché para que JobDetailPage encuentre los datos inmediatamente
-      queryClient.setQueryData(['job', data.id], data);
+      toast.success('Solicitud creada exitosamente');
       queryClient.invalidateQueries({ queryKey: ['my-jobs'] });
       queryClient.invalidateQueries({ queryKey: ['available-jobs'] });
       navigate(`/mis-solicitudes/${data.id}`);
     },
     onError: (error) => {
-      console.error('Error:', error);
       setIsSubmitting(false);
-      toast.error(`Error al crear solicitud: ${error.response?.data?.detail || error.message}`);
+      const data = error.response?.data;
+      const firstError =
+        data?.detail ||
+        (data && typeof data === 'object' ? Object.values(data).flat()[0] : null) ||
+        error.message;
+      toast.error(`Error al crear solicitud: ${firstError}`);
     },
   });
 
-  // Verificar que usuario esté autenticado
   if (!isAuthenticated) {
     return (
       <div className="max-w-2xl mx-auto px-6 py-8">
-      <div className="bg-red-50 border border-red-200 rounded-lg p-6 text-center">
-        <FiAlertCircle className="w-12 h-12 text-red-600 mx-auto mb-4" />
-        <h2 className="text-xl font-bold text-red-900 mb-2">Inicia sesión para continuar</h2>
-        <p className="text-red-700 mb-6">Necesitas estar autenticado para crear una solicitud</p>
-        <button
-          onClick={() => navigate('/login')}
-          className="px-6 py-2 bg-red-600 text-white font-semibold rounded-lg hover:bg-red-700"
+        <div className="bg-red-50 border border-red-200 rounded-xl p-6 text-center">
+          <FiAlertCircle className="w-10 h-10 text-red-600 mx-auto mb-3" />
+          <h2 className="text-xl font-bold text-red-900 mb-2">Inicia sesión para continuar</h2>
+          <p className="text-red-700 text-sm mb-6">Necesitas iniciar sesión para crear una solicitud.</p>
+          <button
+            type="button"
+            onClick={() => navigate('/login')}
+            className="px-6 py-2 bg-red-600 text-white font-semibold rounded-lg hover:bg-red-700"
           >
-            Ir a login
+            Ir a iniciar sesión
           </button>
         </div>
       </div>
     );
   }
 
+  const today = new Date().toISOString().split('T')[0];
+
   const handleChange = (e) => {
     const { name, value } = e.target;
-    setFormData(prev => ({
-      ...prev,
-      [name]: value,
-    }));
+    setFormData((prev) => ({ ...prev, [name]: value }));
   };
 
-  const handleSubmit = async (e) => {
+  const handleSubmit = (e) => {
     e.preventDefault();
-    
+
     if (!formData.titulo.trim()) {
       toast.error('El título es requerido');
       return;
@@ -152,151 +160,120 @@ export default function CreateJobPage() {
       return;
     }
 
-    setIsSubmitting(true);
-    createJobMutation.mutate({
-      ...formData,
+    const payload = {
+      titulo: formData.titulo.trim(),
+      descripcion: formData.descripcion.trim(),
+      categoria: formData.categoria,
+      municipio: formData.municipio,
+      modalidad: formData.modalidad,
+      prioridad: formData.prioridad,
       presupuesto_estimado: formData.presupuesto_estimado ? parseFloat(formData.presupuesto_estimado) : null,
-    });
-  };
+      fecha_deseada: formData.fecha_deseada || null,
+      fecha_maxima_respuesta: formData.fecha_maxima_respuesta || null,
+      detalles_adicionales: formData.detalles_adicionales.trim(),
+    };
 
-  // Validación de fechas pasadas
-  const today = new Date().toISOString().split('T')[0];
+    setIsSubmitting(true);
+    createJobMutation.mutate(payload);
+  };
 
   return (
     <div className="bg-gray-50 min-h-screen py-8">
       <div className="max-w-2xl mx-auto px-6">
-        
-        {/* Botón Volver */}
         <button
+          type="button"
           onClick={() => navigate(-1)}
-          className="text-red-500 hover:text-red-600 font-medium text-sm mb-6 flex items-center gap-2"
+          className="text-red-600 hover:text-red-700 font-medium text-sm mb-6 flex items-center gap-2"
         >
           <FiArrowLeft className="w-4 h-4" /> Volver
         </button>
 
-        {/* HEADER */}
-        <div className="mb-8">
+        <div className="mb-6">
           <h1 className="text-3xl font-bold text-gray-900">Crear solicitud de servicio</h1>
-          <p className="text-gray-600 mt-2">
-            Tu solicitud será <strong>pública</strong> y visible para todos los trabajadores en esta categoría. 
-            Ellos enviarán propuestas que podrás revisar y aceptar.
+          <p className="text-gray-600 text-sm mt-2">
+            Tu solicitud será visible para los trabajadores de la categoría seleccionada para que puedan enviarte cotizaciones.
           </p>
         </div>
 
-        {/* CÓMO FUNCIONA */}
-        <div className="bg-blue-50 border border-blue-200 rounded-lg p-4 mb-6 flex items-start gap-3">
-          <div className="text-blue-600 mt-1">ℹ️</div>
-          <div>
-            <p className="font-semibold text-blue-900 text-sm">Cómo funciona</p>
-            <ol className="text-sm text-blue-800 mt-2 space-y-1 list-decimal list-inside">
-              <li>Publicas tu solicitud (se ve de inmediato en la plataforma)</li>
-              <li>Trabajadores la ven y envían propuestas con precio y detalles</li>
-              <li>Aceptas la mejor propuesta</li>
-              <li>Negocias <strong>directamente</strong> con el trabajador (pago, detalles, fecha, etc.)</li>
-            </ol>
+        <div className="bg-blue-50 border border-blue-200 rounded-xl p-4 mb-6 flex items-start gap-3">
+          <FiInfo className="w-5 h-5 text-blue-600 flex-shrink-0 mt-0.5" />
+          <div className="text-sm text-blue-900">
+            <p className="font-semibold">Cómo funciona</p>
+            <p className="text-blue-800 mt-1">
+              Publicas los detalles del trabajo, recibes propuestas con precio y tiempo estimado, aceptas la que prefieras y coordinas directamente por chat.
+            </p>
           </div>
         </div>
-        
+
         {worker && (
-          <div className="bg-red-50 border border-red-200 rounded-lg p-4 mb-6 flex items-start gap-3">
-            <div className="text-red-600 mt-1">👤</div>
-            <div>
-              <p className="text-sm text-red-900">
-                Esta solicitud la verá <strong>{worker.usuario?.nombre}</strong> y todos los trabajadores en esta categoría.
-              </p>
-            </div>
+          <div className="bg-red-50 border border-red-200 rounded-xl p-4 mb-6 flex items-center gap-3 text-sm text-red-900">
+            <FiUser className="w-4 h-4 text-red-600 flex-shrink-0" />
+            <p>
+              Esta solicitud se preconfiguró para la categoría de <strong>{worker.usuario?.nombre_completo}</strong> y será visible para especialistas en esta área.
+            </p>
           </div>
         )}
 
-        {/* FORMULARIO */}
-        <form onSubmit={handleSubmit} className="bg-white rounded-lg shadow-sm p-8 space-y-6">
-
-          {/* IMPORTANTE: Aviso sobre pagos */}
-          <div className="bg-amber-50 border border-amber-200 rounded-lg p-4">
-            <p className="text-sm text-amber-900 font-semibold">⚠️ Recuerda: Nosotros solo conectamos</p>
-            <p className="text-sm text-amber-800 mt-2">
-              <strong>No manejamos dinero</strong>. Cualquier acuerdo sobre precio, método de pago y detalles del trabajo 
-              se negotia <strong>directamente entre tú y el trabajador</strong> una vez aceptes su propuesta. 
-              Usa métodos seguros (transferencia, efectivo, Mercado Pago, etc.).
-            </p>
-          </div>
-          
-          {/* Título */}
+        <form onSubmit={handleSubmit} className="bg-white rounded-xl shadow-sm border border-gray-200 p-6 md:p-8 space-y-6">
           <div>
-              <label className="block text-sm font-semibold text-red-600 mb-2">
-                Título del servicio *
-              </label>
+            <label className="block text-sm font-semibold text-gray-700 mb-2">
+              Título del servicio *
+            </label>
             <input
               type="text"
               name="titulo"
               value={formData.titulo}
               onChange={handleChange}
-              placeholder="Ej: Reparación de puerta de madera"
-              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-red-500 focus:border-transparent"
-              maxLength="200"
+              placeholder="Ej: Reparación de fuga en tubería de cocina"
+              className="w-full px-4 py-2.5 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-red-500 focus:border-transparent"
+              maxLength={200}
+              required
             />
-            <p className="text-xs text-gray-500 mt-1">
-              {formData.titulo.length}/200 caracteres
-            </p>
           </div>
 
-          {/* Descripción */}
           <div>
-              <label className="block text-sm font-semibold text-red-600 mb-2">
-                Descripción detallada *
-              </label>
+            <label className="block text-sm font-semibold text-gray-700 mb-2">
+              Descripción detallada *
+            </label>
             <textarea
               name="descripcion"
               value={formData.descripcion}
               onChange={handleChange}
-              placeholder="Describe lo que necesitas. Incluye detalles importantes que ayuden a los trabajadores a entender mejor tu solicitud."
-              rows="5"
-              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-red-500 focus:border-transparent resize-none"
-              maxLength="2000"
+              placeholder="Describe el problema, ubicación dentro del inmueble y detalles útiles para recibir propuestas precisas."
+              rows={4}
+              className="w-full px-4 py-2.5 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-red-500 focus:border-transparent resize-none"
+              maxLength={2000}
+              required
             />
-            <p className="text-xs text-gray-500 mt-1">
-              {formData.descripcion.length}/2000 caracteres
-            </p>
           </div>
 
-          {/* Grid 2 columnas */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            
-            {/* Categoría */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
             <div>
-                <label className="block text-sm font-semibold text-gray-700 mb-2">
-                  Categoría *
-                </label>
-                <CustomSelect
-                  name="categoria"
-                  value={formData.categoria}
-                  onChange={handleChange}
-                  options={categoriasParaMostrar.map(c => ({ value: c.id, label: c.nombre }))}
-                  placeholder="Selecciona una categoría"
-                />
+              <label className="block text-sm font-semibold text-gray-700 mb-2">Categoría *</label>
+              <CustomSelect
+                name="categoria"
+                value={formData.categoria}
+                onChange={handleChange}
+                options={categoriasParaMostrar.map((c) => ({ value: c.id, label: c.nombre }))}
+                placeholder="Selecciona una categoría"
+              />
             </div>
 
-            {/* Municipio */}
             <div>
-              <label className="block text-sm font-semibold text-gray-700 mb-2">
-                Municipio *
-              </label>
+              <label className="block text-sm font-semibold text-gray-700 mb-2">Municipio *</label>
               <CustomSelect
                 name="municipio"
                 value={formData.municipio}
                 onChange={handleChange}
-                options={municipiosParaMostrar.map(m => ({ value: m, label: m }))}
+                options={municipiosParaMostrar.map((m) => ({ value: m, label: m }))}
                 placeholder="Selecciona un municipio"
               />
             </div>
           </div>
 
-          {/* Modalidad y prioridad */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
             <div>
-              <label className="block text-sm font-semibold text-gray-700 mb-2">
-                Modalidad del servicio
-              </label>
+              <label className="block text-sm font-semibold text-gray-700 mb-2">Modalidad</label>
               <CustomSelect
                 name="modalidad"
                 value={formData.modalidad}
@@ -311,9 +288,7 @@ export default function CreateJobPage() {
             </div>
 
             <div>
-              <label className="block text-sm font-semibold text-gray-700 mb-2">
-                Prioridad
-              </label>
+              <label className="block text-sm font-semibold text-gray-700 mb-2">Prioridad</label>
               <CustomSelect
                 name="prioridad"
                 value={formData.prioridad}
@@ -323,21 +298,18 @@ export default function CreateJobPage() {
                   { value: 'urgente', label: 'Urgente' },
                   { value: 'programado', label: 'Programado' },
                 ]}
-                placeholder="Selecciona la prioridad"
+                placeholder="Selecciona prioridad"
               />
             </div>
           </div>
 
-          {/* Grid 2 columnas */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            
-            {/* Presupuesto */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
             <div>
               <label className="block text-sm font-semibold text-gray-700 mb-2">
-                Presupuesto estimado (opcional)
+                Presupuesto estimado (MXN, opcional)
               </label>
               <div className="flex items-center">
-                <span className="px-4 py-2 bg-gray-100 text-gray-700 rounded-l-lg font-semibold">
+                <span className="px-3.5 py-2.5 bg-gray-100 text-gray-700 border border-r-0 border-gray-300 rounded-l-lg text-sm font-semibold">
                   $
                 </span>
                 <input
@@ -348,46 +320,40 @@ export default function CreateJobPage() {
                   placeholder="0.00"
                   step="0.01"
                   min="0"
-                  className="flex-1 px-4 py-2 border border-l-0 border-gray-300 rounded-r-lg focus:ring-2 focus:ring-red-500 focus:border-transparent"
+                  className="flex-1 px-4 py-2.5 border border-gray-300 rounded-r-lg text-sm focus:ring-2 focus:ring-red-500 focus:border-transparent"
                 />
               </div>
-              <p className="text-xs text-gray-500 mt-1">
-                Esto ayuda a filtrar cotizaciones relevantes
-              </p>
             </div>
 
-            {/* Fecha deseada */}
             <div>
-                <label className="block text-sm font-semibold text-red-600 mb-2">
-                  Fecha deseada (opcional)
-                </label>
+              <label className="block text-sm font-semibold text-gray-700 mb-2">
+                Fecha deseada (opcional)
+              </label>
               <input
                 type="date"
                 name="fecha_deseada"
                 value={formData.fecha_deseada}
                 onChange={handleChange}
                 min={today}
-                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-red-500 focus:border-transparent"
-              />
-            </div>
-
-            {/* Fecha máxima de respuesta */}
-            <div>
-              <label className="block text-sm font-semibold text-gray-700 mb-2">
-                Fecha máxima para recibir cotizaciones (opcional)
-              </label>
-              <input
-                type="date"
-                name="fecha_maxima_respuesta"
-                value={formData.fecha_maxima_respuesta}
-                onChange={handleChange}
-                min={today}
-                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-red-500 focus:border-transparent"
+                className="w-full px-4 py-2.5 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-red-500 focus:border-transparent"
               />
             </div>
           </div>
 
-          {/* Detalles adicionales */}
+          <div>
+            <label className="block text-sm font-semibold text-gray-700 mb-2">
+              Fecha límite para cotizaciones (opcional)
+            </label>
+            <input
+              type="date"
+              name="fecha_maxima_respuesta"
+              value={formData.fecha_maxima_respuesta}
+              onChange={handleChange}
+              min={today}
+              className="w-full px-4 py-2.5 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-red-500 focus:border-transparent"
+            />
+          </div>
+
           <div>
             <label className="block text-sm font-semibold text-gray-700 mb-2">
               Detalles adicionales (opcional)
@@ -396,43 +362,27 @@ export default function CreateJobPage() {
               name="detalles_adicionales"
               value={formData.detalles_adicionales}
               onChange={handleChange}
-              placeholder="Información extra que sea relevante (materiales, preferencias, restricciones, etc.)"
-              rows="3"
-              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-red-500 focus:border-transparent resize-none"
-              maxLength="1000"
+              placeholder="Horarios preferidos, materiales disponibles o indicaciones de acceso."
+              rows={3}
+              className="w-full px-4 py-2.5 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-red-500 focus:border-transparent resize-none"
+              maxLength={1000}
             />
-            <p className="text-xs text-gray-500 mt-1">
-              {formData.detalles_adicionales.length}/1000 caracteres
-            </p>
           </div>
 
-          {/* INFO BOX */}
-            <div className="bg-red-50 border border-red-200 rounded-lg p-4">
-              <h3 className="font-semibold text-red-700 mb-2">¿Cómo funciona?</h3>
-              <ol className="text-sm text-red-600 space-y-2 list-decimal list-inside">
-              <li>Publicas tu solicitud con todos los detalles</li>
-              <li>Los trabajadores la ven y envían cotizaciones</li>
-              <li>Recibes ofertas con presupuestos y propuestas</li>
-              <li>Contactas directamente con quien te interese</li>
-              <li>Acuerdan los detalles y confirman el servicio</li>
-            </ol>
-          </div>
-
-          {/* BOTONES */}
-          <div className="flex gap-4 pt-4">
+          <div className="flex gap-3 pt-4 border-t border-gray-100">
             <button
               type="button"
               onClick={() => navigate(-1)}
-              className="flex-1 py-3 bg-gray-100 text-gray-900 font-semibold rounded-lg hover:bg-gray-200 transition"
+              className="flex-1 py-2.5 bg-gray-100 text-gray-900 font-semibold rounded-lg hover:bg-gray-200 transition text-sm"
             >
               Cancelar
             </button>
             <button
               type="submit"
               disabled={isSubmitting || createJobMutation.isPending}
-              className="flex-1 py-3 bg-red-500 text-white font-semibold rounded-lg hover:bg-red-600 transition disabled:opacity-50 disabled:cursor-not-allowed"
+              className="flex-1 py-2.5 bg-red-600 text-white font-semibold rounded-lg hover:bg-red-700 transition disabled:opacity-50 text-sm"
             >
-              {isSubmitting || createJobMutation.isPending ? '⏳ Creando...' : '✓ Crear solicitud'}
+              {isSubmitting || createJobMutation.isPending ? 'Creando solicitud...' : 'Publicar solicitud'}
             </button>
           </div>
         </form>

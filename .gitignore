@@ -6,6 +6,7 @@ __pycache__/
 .Python
 .venv/
 venv/
+backend/venv/
 env/
 ENV/
 *.egg-info/
@@ -14,6 +15,7 @@ build/
 *.db
 *.sqlite3
 db.sqlite3
+get-pip.py
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
@@ -23,6 +25,9 @@ db.sqlite3
 # Local app settings and secrets
 .env
 .env.*
+!.env.example
+!backend/.env.example
+!frontend/.env.example
 .envrc
 .python-version
 backend/.env
@@ -49,19 +54,16 @@ yarn-error.log*
 frontend/node_modules/
 
 # React / Build
-build/
-dist/
-.cache/
-.parcel-cache/
 frontend/build/
 frontend/.cache/
 frontend/coverage/
 frontend/.eslintcache
 
-# Environment variables
-.env
-.env.local
-.env.*.local
+# Academic documents & local assets
+*.docx
+*.xlsx
+~$*
+diagramas_uml/
 
 # IDE
 .vscode/
@@ -80,6 +82,3 @@ coverage/
 .coverage
 htmlcov/
 *.cover
-
-# Docker
-*.log

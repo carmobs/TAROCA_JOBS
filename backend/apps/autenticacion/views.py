@@ -1,6 +1,7 @@
 """
-Views para Autenticación
+Views para Autenticación (JWT)
 """
+from django.conf import settings
 from rest_framework import status, generics
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.response import Response
@@ -10,8 +11,16 @@ from rest_framework_simplejwt.tokens import RefreshToken
 from .serializers import (
     CustomTokenObtainPairSerializer,
     RegisterSerializer,
-    ChangePasswordSerializer
+    ChangePasswordSerializer,
+    serialize_user_summary,
 )
+
+
+def is_protected_demo_user(user):
+    return (
+        getattr(settings, 'DEMO_MODE', False)
+        and getattr(user, 'email', '').lower() in getattr(settings, 'DEMO_PROTECTED_EMAILS', set())
+    )
 
 
 class CustomTokenObtainPairView(TokenObtainPairView):
@@ -23,24 +32,16 @@ class RegisterView(generics.CreateAPIView):
     """Vista para registro de nuevos usuarios"""
     serializer_class = RegisterSerializer
     permission_classes = [AllowAny]
-    
+
     def create(self, request, *args, **kwargs):
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         user = serializer.save()
-        
-        # Generar tokens para el usuario recién registrado
+
         refresh = RefreshToken.for_user(user)
-        
+
         return Response({
-            'user': {
-                'id': user.id,
-                'email': user.email,
-                'nombre': user.nombre,
-                'apellido': user.apellido,
-                'telefono': user.telefono,
-                'rol': user.rol,
-            },
+            'user': serialize_user_summary(user),
             'tokens': {
                 'refresh': str(refresh),
                 'access': str(refresh.access_token),
@@ -53,12 +54,18 @@ class ChangePasswordView(generics.UpdateAPIView):
     """Vista para cambiar contraseña"""
     serializer_class = ChangePasswordSerializer
     permission_classes = [IsAuthenticated]
-    
+
     def update(self, request, *args, **kwargs):
+        if is_protected_demo_user(request.user):
+            return Response(
+                {'detail': 'No está permitido cambiar la contraseña de una cuenta demo.'},
+                status=status.HTTP_403_FORBIDDEN
+            )
+
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         serializer.save()
-        
+
         return Response({
             'message': 'Contraseña actualizada exitosamente'
         }, status=status.HTTP_200_OK)
@@ -68,19 +75,16 @@ class ChangePasswordView(generics.UpdateAPIView):
 @permission_classes([IsAuthenticated])
 def logout_view(request):
     """Vista para cerrar sesión (blacklist del refresh token)"""
-    try:
-        refresh_token = request.data.get('refresh_token')
-        if refresh_token:
+    refresh_token = request.data.get('refresh_token') or request.data.get('refresh')
+    if refresh_token:
+        try:
             token = RefreshToken(refresh_token)
             token.blacklist()
-        
-        return Response({
-            'message': 'Sesión cerrada exitosamente'
-        }, status=status.HTTP_200_OK)
-    except Exception as e:
-        return Response({
-            'error': 'Token inválido o ya expirado'
-        }, status=status.HTTP_400_BAD_REQUEST)
+        except Exception:
+            # Si ya fue revocado o expiró, responder 200 para no bloquear cierre en frontend
+            pass
+
+    return Response({'message': 'Sesión cerrada exitosamente'}, status=status.HTTP_200_OK)
 
 
 @api_view(['GET'])
@@ -89,124 +93,49 @@ def verify_token_view(request):
     """Vista para verificar si el token es válido"""
     return Response({
         'valid': True,
-        'user': {
-            'id': request.user.id,
-            'email': request.user.email,
-            'nombre': request.user.nombre,
-            'apellido': request.user.apellido,
-            'telefono': request.user.telefono,
-            'rol': request.user.rol,
-            'is_verificado': request.user.is_verificado,
-        }
+        'user': serialize_user_summary(request.user),
     }, status=status.HTTP_200_OK)
 
 
-class GoogleAuthView(generics.GenericAPIView):
+@api_view(['POST'])
+@permission_classes([AllowAny])
+def demo_login_view(request):
     """
-    Vista para autenticación con Google OAuth2
-    
-    Recibe un token de Google y retorna un token JWT
+    Acceso rápido en 1 clic para cuentas demo cuando DEMO_MODE=True.
+    No expone contraseñas en el frontend y se deshabilita si DEMO_MODE=False.
     """
-    serializer_class = ChangePasswordSerializer
-    permission_classes = [AllowAny]
-    
-    def post(self, request, *args, **kwargs):
-        """
-        Endpoint POST para Google OAuth2
-        
-        Requiere:
-        - id_token: Token de identificación de Google (obtener en frontend)
-        
-        Retorna:
-        - JWT tokens (access y refresh)
-        - Información del usuario
-        """
-        id_token = request.data.get('id_token')
-        
-        if not id_token:
-            return Response({
-                'error': 'Se requiere id_token'
-            }, status=status.HTTP_400_BAD_REQUEST)
-        
-        try:
-            # Importar aquí para evitar ciclos
-            from google.auth.transport import requests
-            from google.oauth2 import id_token as google_id_token
-            
-            # Verificar el token de Google
-            try:
-                idinfo = google_id_token.verify_oauth2_token(
-                    id_token, 
-                    requests.Request()
-                )
-                # Token es válido
-                from django.conf import settings as django_settings
+    if not getattr(settings, 'DEMO_MODE', False):
+        return Response(
+            {'detail': 'El modo demo no está habilitado.'},
+            status=status.HTTP_404_NOT_FOUND
+        )
 
-                # Si se configuró GOOGLE_CLIENT_ID en settings, verificar audience
-                expected_aud = getattr(django_settings, 'GOOGLE_CLIENT_ID', '')
-                if expected_aud:
-                    if idinfo.get('aud') != expected_aud:
-                        return Response({
-                            'error': 'El token no fue emitido para este client_id (aud mismatch)'
-                        }, status=status.HTTP_400_BAD_REQUEST)
-                
-            except Exception as e:
-                return Response({
-                    'error': f'Token de Google inválido: {str(e)}'
-                }, status=status.HTTP_400_BAD_REQUEST)
-            
-            # Obtener información del usuario de Google
-            email = idinfo.get('email')
-            first_name = idinfo.get('given_name', '')
-            last_name = idinfo.get('family_name', '')
-            
-            if not email:
-                return Response({
-                    'error': 'No se pudo obtener email de Google'
-                }, status=status.HTTP_400_BAD_REQUEST)
-            
-            # Obtener o crear usuario
-            from apps.usuarios.models import Usuario
-            
-            user, created = Usuario.objects.get_or_create(
-                email=email,
-                defaults={
-                    'nombre': first_name or email.split('@')[0],
-                    'apellido': last_name or '',
-                    'is_verificado': True,
-                    'rol': 'cliente',
-                }
-            )
-            
-            # Actualizar información si el usuario es nuevo
-            if created or not user.nombre:
-                user.nombre = first_name or user.nombre
-                user.apellido = last_name or user.apellido
-                user.is_verificado = True
-                user.save()
-            
-            # Generar tokens JWT
-            refresh = RefreshToken.for_user(user)
-            
-            return Response({
-                'user': {
-                    'id': user.id,
-                    'email': user.email,
-                    'nombre': user.nombre,
-                    'apellido': user.apellido,
-                    'telefono': user.telefono,
-                    'rol': user.rol,
-                    'is_verificado': user.is_verificado,
-                },
-                'tokens': {
-                    'refresh': str(refresh),
-                    'access': str(refresh.access_token),
-                },
-                'message': 'Autenticado con Google exitosamente',
-                'is_new_user': created,
-            }, status=status.HTTP_200_OK)
-        
-        except Exception as e:
-            return Response({
-                'error': f'Error en autenticación: {str(e)}'
-            }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+    role = (request.data.get('role') or 'cliente').strip().lower()
+    demo_emails = {
+        'cliente': 'cliente.demo@tarocajobs.mx',
+        'trabajador': 'trabajador.demo@tarocajobs.mx',
+    }
+    email = demo_emails.get(role)
+    if not email:
+        return Response(
+            {'detail': 'Rol demo inválido. Usa cliente o trabajador.'},
+            status=status.HTTP_400_BAD_REQUEST
+        )
+
+    from apps.usuarios.models import Usuario
+    user = Usuario.objects.filter(email__iexact=email, is_active=True).first()
+    if not user:
+        return Response(
+            {'detail': 'Cuenta demo no inicializada. Ejecuta python manage.py seed_demo.'},
+            status=status.HTTP_503_SERVICE_UNAVAILABLE
+        )
+
+    refresh = RefreshToken.for_user(user)
+    user.actualizar_ultimo_acceso()
+
+    return Response({
+        'access': str(refresh.access_token),
+        'refresh': str(refresh),
+        'user': serialize_user_summary(user),
+        'demo_mode': True,
+    }, status=status.HTTP_200_OK)
